@@ -2,12 +2,15 @@
 name = "cargo-megabin"
 version.workspace = true
 edition.workspace = true
+# The Windows-only `ruzstd` needs 1.87; the library crates keep the workspace MSRV.
+rust-version = "1.87"
 license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
 keywords.workspace = true
 description = "Whole-program multi-entrypoint static isolator for Cortex-M LLVM bitcode"
 categories = ["development-tools::cargo-plugins", "embedded"]
+exclude = ["tests/"]
 
 [[bin]]
 name = "cargo-megabin"
