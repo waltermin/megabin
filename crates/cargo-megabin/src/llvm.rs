@@ -3,10 +3,14 @@
 //! Loads `libLLVM` directly from the active `rustc` sysroot (or `MEGABIN_LLVM_LIB`)
 //! via `dlopen`/`dlsym`, guaranteeing an exact bitcode version match with `rustc`
 //! and zero external crate dependencies.
+//!
+//! On Windows the sysroot has no usable LLVM, so `LLVM-C.dll` from the upstream
+//! release with the same major version is loaded via `LoadLibraryW` instead (see
+//! `llvm_download`).
 
 #![allow(non_camel_case_types, non_snake_case, dead_code)]
 
-use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -80,16 +84,69 @@ pub const LLVM_OP_BITCAST: c_int = 41;
 pub const LLVM_OP_ADDRSPACECAST: c_int = 60;
 
 // POSIX dlopen / dlsym
-const RTLD_NOW: c_int = 2;
-#[cfg(target_os = "macos")]
-const RTLD_LOCAL: c_int = 4;
-#[cfg(not(target_os = "macos"))]
-const RTLD_LOCAL: c_int = 0;
+#[cfg(unix)]
+mod sys {
+    use std::ffi::{CStr, CString, c_char, c_int, c_void};
+    use std::path::Path;
 
-unsafe extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlerror() -> *const c_char;
+    const RTLD_NOW: c_int = 2;
+    #[cfg(target_os = "macos")]
+    const RTLD_LOCAL: c_int = 4;
+    #[cfg(not(target_os = "macos"))]
+    const RTLD_LOCAL: c_int = 0;
+
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlerror() -> *const c_char;
+    }
+
+    pub fn open(lib_path: &Path) -> Result<*mut c_void, String> {
+        let c_path = CString::new(lib_path.to_string_lossy().as_bytes())
+            .map_err(|e| format!("invalid library path: {e}"))?;
+        let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
+        if handle.is_null() {
+            let err = unsafe {
+                let p = dlerror();
+                if p.is_null() { "unknown dlopen error".into() }
+                else { CStr::from_ptr(p).to_string_lossy().into_owned() }
+            };
+            return Err(format!("failed to dlopen {}: {err}", lib_path.display()));
+        }
+        Ok(handle)
+    }
+
+    pub unsafe fn symbol(handle: *mut c_void, name: &CStr) -> *mut c_void {
+        unsafe { dlsym(handle, name.as_ptr()) }
+    }
+}
+
+// Win32 LoadLibraryW / GetProcAddress
+#[cfg(windows)]
+mod sys {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(filename: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+
+    pub fn open(lib_path: &Path) -> Result<*mut c_void, String> {
+        let wide: Vec<u16> = lib_path.as_os_str().encode_wide().chain([0]).collect();
+        let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
+        if handle.is_null() {
+            let err = std::io::Error::last_os_error();
+            return Err(format!("failed to load {}: {err}", lib_path.display()));
+        }
+        Ok(handle)
+    }
+
+    pub unsafe fn symbol(handle: *mut c_void, name: &CStr) -> *mut c_void {
+        unsafe { GetProcAddress(handle, name.as_ptr()) }
+    }
 }
 
 macro_rules! llvm_api {
@@ -107,21 +164,12 @@ macro_rules! llvm_api {
 
         impl LlvmApi {
             pub fn load(lib_path: &Path) -> Result<Self, String> {
-                let c_path = CString::new(lib_path.to_string_lossy().as_bytes())
-                    .map_err(|e| format!("invalid library path: {e}"))?;
-                let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
-                if handle.is_null() {
-                    let err = unsafe {
-                        let p = dlerror();
-                        if p.is_null() { "unknown dlopen error".into() }
-                        else { CStr::from_ptr(p).to_string_lossy().into_owned() }
-                    };
-                    return Err(format!("failed to dlopen {}: {err}", lib_path.display()));
-                }
+                let handle = sys::open(lib_path)?;
 
                 $(
                     let sym_name = concat!(stringify!($name), "\0");
-                    let ptr = unsafe { dlsym(handle, sym_name.as_ptr() as *const c_char) };
+                    let sym_name = CStr::from_bytes_with_nul(sym_name.as_bytes()).unwrap();
+                    let ptr = unsafe { sys::symbol(handle, sym_name) };
                     if ptr.is_null() {
                         return Err(format!(
                             "missing LLVM C-API symbol `{}` in {}",
@@ -150,6 +198,7 @@ llvm_api! {
     pub LLVMDisposeMessage: unsafe extern "C" fn(msg: *mut c_char);
     pub LLVMParseCommandLineOptions: unsafe extern "C" fn(argc: c_int, argv: *const *const c_char, overview: *const c_char);
     pub LLVMAppendModuleInlineAsm: unsafe extern "C" fn(m: LLVMModuleRef, asm: *const c_char, len: usize);
+    pub LLVMGetVersion: unsafe extern "C" fn(major: *mut c_uint, minor: *mut c_uint, patch: *mut c_uint);
 
     // Bitcode & IR I/O
     pub LLVMCreateMemoryBufferWithContentsOfFile: unsafe extern "C" fn(path: *const c_char, out_buf: *mut LLVMMemoryBufferRef, out_msg: *mut *mut c_char) -> LLVMBool;
@@ -335,6 +384,9 @@ llvm_api! {
 
 impl LlvmApi {
     /// Locate `libLLVM` from `MEGABIN_LLVM_LIB` or the `rustc` sysroot for `toolchain`.
+    ///
+    /// On Windows, `rustc` links LLVM statically and doesn't export the C API, so
+    /// `LLVM-C.dll` is fetched from the matching upstream LLVM release instead.
     pub fn find_libllvm(toolchain: Option<&str>) -> Result<PathBuf, String> {
         if let Ok(env_path) = std::env::var("MEGABIN_LLVM_LIB") {
             let p = PathBuf::from(env_path);
@@ -344,21 +396,16 @@ impl LlvmApi {
             return Err(format!("MEGABIN_LLVM_LIB points to missing file: {}", p.display()));
         }
 
-        let mut cmd = Command::new("rustc");
-        if let Some(tc) = toolchain {
-            cmd.arg(format!("+{tc}"));
-        }
-        cmd.args(["--print", "sysroot"]);
-        let out = cmd
-            .output()
-            .map_err(|e| format!("failed to run `rustc --print sysroot`: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "`rustc --print sysroot` failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            ));
-        }
-        let sysroot = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+        #[cfg(windows)]
+        return crate::llvm_download::fetch_llvm_c(&rustc_llvm_version(toolchain)?);
+
+        #[cfg(not(windows))]
+        Self::find_in_sysroot(toolchain)
+    }
+
+    #[cfg(not(windows))]
+    fn find_in_sysroot(toolchain: Option<&str>) -> Result<PathBuf, String> {
+        let sysroot = PathBuf::from(rustc_output(toolchain, &["--print", "sysroot"])?.trim());
         let lib_dir = sysroot.join("lib");
 
         // macOS: libLLVM.dylib; Linux: libLLVM.so / libLLVM-<ver>-rust-*.so
@@ -385,6 +432,25 @@ impl LlvmApi {
             "could not find libLLVM in {} (set MEGABIN_LLVM_LIB to override)",
             lib_dir.display()
         ))
+    }
+
+    /// Reject a loaded LLVM older than `rustc`'s, which can't read its bitcode.
+    pub fn check_version(&self, toolchain: Option<&str>) -> Result<(), String> {
+        let rustc_version = rustc_llvm_version(toolchain)?;
+        let rustc_major: c_uint = rustc_version
+            .split('.')
+            .next()
+            .and_then(|m| m.parse().ok())
+            .ok_or_else(|| format!("unrecognized rustc LLVM version `{rustc_version}`"))?;
+        let (mut major, mut minor, mut patch) = (0, 0, 0);
+        unsafe { (self.LLVMGetVersion)(&mut major, &mut minor, &mut patch) };
+        if major < rustc_major {
+            return Err(format!(
+                "loaded LLVM {major}.{minor}.{patch} is older than rustc's LLVM {rustc_version} \
+                 and cannot read its bitcode (check MEGABIN_LLVM_LIB)"
+            ));
+        }
+        Ok(())
     }
 
     pub unsafe fn value_name(&self, val: LLVMValueRef) -> String {
@@ -488,4 +554,33 @@ impl LlvmApi {
         unsafe { (self.LLVMDisposeMessage)(msg) };
         s
     }
+}
+
+/// Run `rustc [+toolchain] <args>` and return its stdout.
+fn rustc_output(toolchain: Option<&str>, args: &[&str]) -> Result<String, String> {
+    let mut cmd = Command::new("rustc");
+    if let Some(tc) = toolchain {
+        cmd.arg(format!("+{tc}"));
+    }
+    cmd.args(args);
+    let shown = args.join(" ");
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to run `rustc {shown}`: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`rustc {shown}` failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The LLVM version `rustc` was built with, e.g. `23.1.5`.
+fn rustc_llvm_version(toolchain: Option<&str>) -> Result<String, String> {
+    let out = rustc_output(toolchain, &["-vV"])?;
+    out.lines()
+        .find_map(|l| l.strip_prefix("LLVM version: "))
+        .map(|v| v.trim().to_string())
+        .ok_or_else(|| "`rustc -vV` did not report an LLVM version".to_string())
 }

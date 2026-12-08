@@ -16,3 +16,9 @@ path = "src/main.rs"
 [dependencies]
 rustc-demangle = "0.1"
 toml = "1"
+
+# Streams `LLVM-C.dll` out of the upstream LLVM release (see `src/llvm_download.rs`).
+[target.'cfg(windows)'.dependencies]
+ruzstd = "0.9"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
+tar = { version = "0.4", default-features = false }

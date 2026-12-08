@@ -1,5 +1,7 @@
 mod cargo_driver;
 mod llvm;
+#[cfg(windows)]
+mod llvm_download;
 mod pass;
 
 use std::path::{Path, PathBuf};
@@ -269,6 +271,7 @@ fn run() -> Result<(), String> {
 
     let lib_path = LlvmApi::find_libllvm(cli.toolchain.as_deref())?;
     let llvm = LlvmApi::load(&lib_path)?;
+    llvm.check_version(cli.toolchain.as_deref())?;
 
     let config = PassConfig {
         reserve_prefix: cli.reserve_prefix,
