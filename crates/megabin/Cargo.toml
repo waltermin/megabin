@@ -1,0 +1,18 @@
+[package]
+name = "megabin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords.workspace = true
+description = "User-facing macros and primitives for megabin single-binary multi-entrypoint builds"
+categories = ["embedded", "no-std"]
+
+[dependencies]
+megabin-macros = { version = "0.1.0", path = "../megabin-macros" }
+critical-section = { version = "1", optional = true }
+
+[features]
+# `TaskShareable` impl for `critical_section::Mutex<T>`.
+critical-section = ["dep:critical-section"]

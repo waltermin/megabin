@@ -1,0 +1,18 @@
+[package]
+name = "cargo-megabin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords.workspace = true
+description = "Whole-program multi-entrypoint static isolator for Cortex-M LLVM bitcode"
+categories = ["development-tools::cargo-plugins", "embedded"]
+
+[[bin]]
+name = "cargo-megabin"
+path = "src/main.rs"
+
+[dependencies]
+rustc-demangle = "0.1"
+toml = "1"

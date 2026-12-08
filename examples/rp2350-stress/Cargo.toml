@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/stress-ipc",
+    "crates/stress-protocol",
+    "firmware",
+]
+
+[profile.release]
+opt-level = "s"
+debug = 2

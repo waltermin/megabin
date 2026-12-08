@@ -1,0 +1,8 @@
+[package]
+name = "stress-ipc"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+megabin = { path = "../../../../crates/megabin" }
+critical-section = "1.2"

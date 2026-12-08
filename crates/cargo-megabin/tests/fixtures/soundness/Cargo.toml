@@ -1,0 +1,30 @@
+[package]
+name = "soundness-fixture"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+megabin = { path = "../../../../megabin" }
+
+[features]
+# Each feature enables one scenario exercised by `tests/soundness.rs`.
+root_isolated = []
+root_shared = []
+shared_ptr = []
+indirect_callback = []
+aligned = []
+r9_clobber = []
+entry_call = []
+packed_fixup = []
+tls_ptr = []
+abi = []
+name_conflict = []
+reject_shared_ptr_type = []
+reject_entry_ret = []
+reject_entry_arg = []
+accept_shareable = []
+
+[profile.release]
+opt-level = "s"
+
+[workspace]

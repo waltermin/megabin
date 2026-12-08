@@ -1,0 +1,17 @@
+[package]
+name = "qemu-stress-tasks"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+megabin = { path = "../../../crates/megabin" }
+stress-ipc = { path = "../../rp2350-stress/crates/stress-ipc" }
+stress-protocol = { path = "../../rp2350-stress/crates/stress-protocol" }
+
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+critical-section = "1.2"
+embedded-alloc = "0.6"
+heapless = { version = "0.8", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+chacha20 = { version = "0.9", default-features = false }
+embassy-futures = "0.1"

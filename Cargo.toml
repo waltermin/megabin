@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/megabin",
+    "crates/megabin-macros",
+    "crates/cargo-megabin",
+]
+exclude = [
+    "examples/demo-tasks",
+    "examples/rp2350-stress",
+    "examples/qemu-stress",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/waltermin/megabin"
+keywords = ["embedded", "cortex-m", "llvm", "no-std", "rtos"]

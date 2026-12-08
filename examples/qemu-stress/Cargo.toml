@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = [
+    "tasks",
+    "runner",
+]
+
+[profile.release]
+opt-level = "s"
+debug = 2
